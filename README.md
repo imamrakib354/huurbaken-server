@@ -20,15 +20,39 @@ The database is **HuurbakenDB**. Property submissions use **properties**, and
 authentication reads Better Auth users from **user**. The earlier **property**
 collection is not migrated, modified, or deleted.
 
-The server connects to MongoDB before listening. Never commit your `.env`.
+Locally, the server connects to MongoDB before listening. On Vercel, requests
+wait for the shared MongoDB connection before reaching a route. Never commit
+your `.env`.
 
 `BETTER_AUTH_URL` must match your frontend Better Auth URL. With its existing
 default `jwt()` plugin, issuer and audience are that URL's origin and public
 keys are fetched from `/api/auth/jwks`. The Next.js auth server must be running
 for JWT verification. Do not use the Better Auth session cookie as a Bearer token.
 
-The frontend currently calls `${NEXT_PUBLIC_API_BASE_URL}/properties`; its API
-base URL should therefore be `http://localhost:5000/api/v1`.
+The frontend appends `/api/v1` itself, so its `NEXT_PUBLIC_API_BASE_URL` should
+be the backend origin, such as `http://localhost:5000`, without `/api/v1`.
+
+## Vercel deployment
+
+`vercel.json` selects Vercel's Express framework. Vercel can load the exported
+application from `src/app.js`; `src/server.js` also exports it and only opens a
+local port when `VERCEL` is not set. No build command or custom output directory
+is needed for this JavaScript backend.
+
+In the backend Vercel project's environment variables, configure:
+
+- `MONGODB_URI`: the complete MongoDB connection URI.
+- `BETTER_AUTH_URL`: the deployed frontend's Better Auth origin, not localhost.
+
+Vercel sets `VERCEL` automatically; do not add it to your local `.env`. Ensure
+Atlas network access permits connections from your Vercel deployment.
+
+Set the frontend's `NEXT_PUBLIC_API_BASE_URL` to the deployed backend origin.
+The frontend's Better Auth URL must match the backend's `BETTER_AUTH_URL`.
+Redeploy the affected project after changing its environment variables.
+
+MongoDB initialization is shared between concurrent requests and reused on warm
+requests. Failed initialization is cleared so a later request can retry.
 
 ## Structure
 
@@ -53,6 +77,7 @@ Base URL: `http://localhost:5000/api/v1/properties`
 | PATCH | `/:id` | Seller owner, pending only |
 | DELETE | `/:id` | Seller owner, pending only |
 | PATCH | `/:id/status` | Admin |
+| PATCH | `/:id/offer-response` | Seller owner, active unanswered offer only |
 
 Use `Authorization: Bearer <JWT>` on authenticated requests and
 `Content-Type: application/json` for JSON bodies. For a guest submission, omit
@@ -155,6 +180,79 @@ Publishing a non-purchased property is rejected.
 
 Acquisition statuses: `pending`, `under_review`, `contacted`, `offer_made`,
 `purchased`, `rejected`.
+
+## Seller offer responses
+
+New properties include:
+
+```json
+{
+  "offerResponse": null,
+  "counterOfferPrice": null,
+  "offerVersion": 0,
+  "offerRespondedAt": null
+}
+```
+
+An admin issues or revises an offer using the existing
+`PATCH /api/v1/properties/:id/status`:
+
+```json
+{
+  "status": "offer_made",
+  "offerPrice": 270000
+}
+```
+
+This increments `offerVersion`, sets `offerResponse` to `"pending"`, and clears
+`counterOfferPrice` and `offerRespondedAt`. Sending `offerPrice` while the property
+is already `offer_made` also starts a new offer version. Explicitly sending
+`status: "offer_made"` reissues the offer even if its price is unchanged.
+Unrelated admin updates do not reset the seller's response.
+
+The owning seller responds using
+`PATCH /api/v1/properties/:id/offer-response` with their JWT and the `offerVersion`
+from the latest property response:
+
+```json
+{
+  "action": "accept",
+  "offerVersion": 1
+}
+```
+
+```json
+{
+  "action": "reject",
+  "offerVersion": 1
+}
+```
+
+```json
+{
+  "action": "counter",
+  "offerVersion": 1,
+  "counterOfferPrice": 275000
+}
+```
+
+Counteroffers must be positive numbers. Only `counter` accepts a
+`counterOfferPrice` field; unknown fields are rejected. The backend stores
+`accepted`, `rejected`, or `countered` in `offerResponse`, records
+`offerRespondedAt`, and updates `updatedAt`. It never changes Huurbaken's
+`offerPrice` or automatically changes the property's status.
+
+The MongoDB update matches ownership, active offer status, unanswered response,
+and offer version atomically. A stale offer or repeated response returns 409;
+wrong ownership returns 403. A new admin offer permits a new seller response.
+The admin still completes a purchase separately using the existing positive
+`purchasePrice` validation.
+
+All owner/admin property responses include these negotiation fields. Legacy
+documents default to version `0`; an existing active offer without response
+fields is shown as `"pending"` and can be answered using version `0`. No migration
+or bulk update is needed. The public `/recent` projection is unchanged and does
+not expose any negotiation fields.
 
 GET and DELETE requests have no body. `/me` always uses the authenticated user;
 seller IDs or emails in query parameters are rejected.

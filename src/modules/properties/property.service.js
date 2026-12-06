@@ -17,6 +17,16 @@ const findProperty = async (id) => {
   return property;
 };
 
+// Older documents may not have negotiation fields yet.
+const withOfferFields = (property) => ({
+  ...property,
+  offerResponse: property.offerResponse ??
+    (property.status === "offer_made" && property.offerPrice > 0 ? "pending" : null),
+  counterOfferPrice: property.counterOfferPrice ?? null,
+  offerVersion: property.offerVersion ?? 0,
+  offerRespondedAt: property.offerRespondedAt ?? null,
+});
+
 const ownedPendingProperty = async (id, sellerId) => {
   const property = await findProperty(id);
   if (property.sellerId !== sellerId) {
@@ -35,6 +45,10 @@ const createPropertyIntoDB = async (payload, sellerId) => {
     sellerId,
     status: "pending",
     offerPrice: null,
+    offerResponse: null,
+    counterOfferPrice: null,
+    offerVersion: 0,
+    offerRespondedAt: null,
     purchasePrice: null,
     purchasedAt: null,
     publishOnHomepage: false,
@@ -56,13 +70,14 @@ const getAllPropertiesFromDB = async () => {
     : [];
   const sellerMap = new Map(sellers.map((seller) => [seller._id.toString(), seller]));
   return result.map((property) => ({
-    ...property,
+    ...withOfferFields(property),
     seller: sellerMap.get(property.sellerId) || null,
   }));
 };
 
 const getMyPropertiesFromDB = async (sellerId) => {
-  return properties.find({ sellerId }).sort({ createdAt: -1 }).toArray();
+  const result = await properties.find({ sellerId }).sort({ createdAt: -1 }).toArray();
+  return result.map(withOfferFields);
 };
 
 const getSinglePropertyFromDB = async (id, user) => {
@@ -70,7 +85,7 @@ const getSinglePropertyFromDB = async (id, user) => {
   if (user.role !== "admin" && property.sellerId !== user.id) {
     throw new AppError(403, "You do not own this property.");
   }
-  return property;
+  return withOfferFields(property);
 };
 
 const updatePropertyInDB = async (id, payload, sellerId) => {
@@ -83,7 +98,7 @@ const updatePropertyInDB = async (id, payload, sellerId) => {
   if (!result) {
     throw new AppError(409, "Property changed. Only pending properties can be edited.");
   }
-  return result;
+  return withOfferFields(result);
 };
 
 const deletePropertyFromDB = async (id, sellerId) => {
@@ -112,6 +127,13 @@ const updatePropertyStatusInDB = async (id, payload) => {
   if (next.status === "offer_made" && !(next.offerPrice > 0)) {
     throw new AppError(400, "A positive offerPrice is required for offer_made.");
   }
+  if (next.status === "offer_made" &&
+      (payload.status === "offer_made" || payload.offerPrice !== undefined)) {
+    next.offerVersion = (property.offerVersion ?? 0) + 1;
+    next.offerResponse = "pending";
+    next.counterOfferPrice = null;
+    next.offerRespondedAt = null;
+  }
   if (next.status === "purchased") {
     if (!(next.purchasePrice > 0)) {
       throw new AppError(400, "A positive purchasePrice is required for purchased.");
@@ -129,14 +151,57 @@ const updatePropertyStatusInDB = async (id, payload) => {
   }
 
   const result = await properties.findOneAndUpdate(
-    { _id: property._id, status: property.status, updatedAt: property.updatedAt },
+    {
+      _id: property._id,
+      status: property.status,
+      updatedAt: property.updatedAt ?? null,
+      offerVersion: property.offerVersion ?? null,
+      offerResponse: property.offerResponse ?? null,
+    },
     { $set: { ...next, updatedAt: new Date() } },
     { returnDocument: "after" },
   );
   if (!result) {
     throw new AppError(409, "Property changed. Refresh and try again.");
   }
-  return result;
+  return withOfferFields(result);
+};
+
+const respondToOfferInDB = async (id, payload, sellerId) => {
+  const property = await findProperty(id);
+  if (property.sellerId !== sellerId) {
+    throw new AppError(403, "You do not own this property.");
+  }
+  if (property.status !== "offer_made" || !(property.offerPrice > 0)) {
+    throw new AppError(409, "There is no active offer for this property.");
+  }
+
+  const now = new Date();
+  const responses = { accept: "accepted", reject: "rejected", counter: "countered" };
+  const result = await properties.findOneAndUpdate(
+    {
+      _id: property._id,
+      sellerId,
+      status: "offer_made",
+      offerPrice: property.offerPrice,
+      offerResponse: { $in: ["pending", null] },
+      $expr: { $eq: [{ $ifNull: ["$offerVersion", 0] }, payload.offerVersion] },
+    },
+    {
+      $set: {
+        offerResponse: responses[payload.action],
+        counterOfferPrice: payload.action === "counter" ? payload.counterOfferPrice : null,
+        offerVersion: payload.offerVersion,
+        offerRespondedAt: now,
+        updatedAt: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!result) {
+    throw new AppError(409, "The offer changed or was already answered. Refresh and try again.");
+  }
+  return withOfferFields(result);
 };
 
 const getRecentPropertiesFromDB = async () => {
@@ -167,5 +232,6 @@ export const propertyService = {
   updatePropertyInDB,
   deletePropertyFromDB,
   updatePropertyStatusInDB,
+  respondToOfferInDB,
   getRecentPropertiesFromDB,
 };

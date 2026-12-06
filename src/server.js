@@ -16,7 +16,11 @@ const main = async () => {
   });
 };
 
-main().catch((error) => {
-  console.error(`Failed to start server: ${error.message}`);
-  process.exitCode = 1;
-});
+if (!process.env.VERCEL) {
+  main().catch((error) => {
+    console.error(`Failed to start server: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
+
+export default app;

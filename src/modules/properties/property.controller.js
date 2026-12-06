@@ -51,6 +51,12 @@ const updatePropertyStatus = async (req, res) => {
   sendResponse(res, { message: "Acquisition status updated successfully.", data: result });
 };
 
+const respondToOffer = async (req, res) => {
+  const payload = propertyValidation.offerResponseSchema.parse(req.body);
+  const result = await propertyService.respondToOfferInDB(req.params.id, payload, req.user.id);
+  sendResponse(res, { message: "Offer response saved successfully.", data: result });
+};
+
 const getRecentProperties = async (req, res) => {
   const result = await propertyService.getRecentPropertiesFromDB();
   sendResponse(res, { message: "Recent purchased properties retrieved successfully.", data: result });
@@ -64,5 +70,6 @@ export const propertyController = {
   updateProperty,
   deleteProperty,
   updatePropertyStatus,
+  respondToOffer,
   getRecentProperties,
 };

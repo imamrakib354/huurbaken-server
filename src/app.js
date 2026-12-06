@@ -4,11 +4,19 @@ import globalErrorHandler from "./middleware/globalErrorHandler.js";
 import sendResponse from "./utils/sendResponse.js";
 import { propertyRoute } from "./modules/properties/property.route.js";
 import { userRoute } from "./modules/users/user.route.js";
+import { initDB } from "./db/db.js";
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+
+if (process.env.VERCEL) {
+  app.use(async (req, res, next) => {
+    await initDB();
+    next();
+  });
+}
 
 app.get("/", (req, res) => {
   return sendResponse(res, {

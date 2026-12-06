@@ -42,8 +42,27 @@ const updateStatusSchema = z.object({
   message: "Provide at least one acquisition field.",
 });
 
+const offerVersion = z.number().int().nonnegative();
+
+const offerResponseSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("accept"),
+    offerVersion,
+  }).strict(),
+  z.object({
+    action: z.literal("reject"),
+    offerVersion,
+  }).strict(),
+  z.object({
+    action: z.literal("counter"),
+    offerVersion,
+    counterOfferPrice: z.number().positive(),
+  }).strict(),
+]);
+
 export const propertyValidation = {
   createPropertySchema: propertySchema,
   updatePropertySchema,
   updateStatusSchema,
+  offerResponseSchema,
 };

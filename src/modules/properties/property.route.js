@@ -22,6 +22,7 @@ router.get("/me", auth("seller"), propertyController.getMyProperties);
 router.get("/recent", propertyController.getRecentProperties);
 router.get("/:id", auth("seller", "admin"), propertyController.getSingleProperty);
 router.patch("/:id/status", auth("admin"), propertyController.updatePropertyStatus);
+router.patch("/:id/offer-response", auth("seller"), propertyController.respondToOffer);
 router.patch("/:id", auth("seller"), propertyController.updateProperty);
 router.delete("/:id", auth("seller"), propertyController.deleteProperty);
 
