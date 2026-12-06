@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import globalErrorHandler from "./middleware/globalErrorHandler.js";
 import sendResponse from "./utils/sendResponse.js";
+import { propertyRoute } from "./modules/properties/property.route.js";
 
 const app = express();
 
@@ -14,7 +15,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// Feature routers will be mounted here as modules are implemented.
+app.use("/api/v1/properties", propertyRoute);
 
 app.use((req, res) => {
   return sendResponse(res, {

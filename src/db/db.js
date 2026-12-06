@@ -2,7 +2,8 @@ import { MongoClient } from "mongodb";
 import config from "../config/index.js";
 
 export let client;
-export let property;
+export let properties;
+export let users;
 
 export const initDB = async () => {
   if (!config.mongodb_uri) {
@@ -13,7 +14,8 @@ export const initDB = async () => {
     client = new MongoClient(config.mongodb_uri);
     await client.connect();
     const database = client.db("HuurbakenDB");
-    property = database.collection("property");
+    properties = database.collection("properties");
+    users = database.collection("user");
     console.log("Connected to HuurbakenDB successfully.");
   } catch {
     await client?.close();

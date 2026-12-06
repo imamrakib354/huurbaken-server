@@ -1,52 +1,176 @@
 # Huurbaken Server
 
-Modular JavaScript backend using Express and the native MongoDB driver.
+Simple route–controller–service backend using JavaScript ES modules, Express,
+Zod, and the MongoDB native driver. No TypeScript or Mongoose.
 
-## Local setup
+## Setup
 
 1. Install dependencies with `npm install`.
-2. Add `PORT` and `MONGODB_URI` to your `.env` (see `.env.example`).
+2. Configure your existing `.env`:
+
+   ```env
+   PORT=5000
+   MONGODB_URI=your-complete-mongodb-connection-uri
+   BETTER_AUTH_URL=http://localhost:3000
+   ```
+
 3. Run `npm run dev` for watch mode, or `npm start` for normal startup.
 
-The database is **HuurbakenDB** and the property collection is **property**.
-They are selected directly in `src/db/db.js`, like the previous project.
+The database is **HuurbakenDB**. Property submissions use **properties**, and
+authentication reads Better Auth users from **user**. The earlier **property**
+collection is not migrated, modified, or deleted.
 
 The server connects to MongoDB before listening. Never commit your `.env`.
 
+`BETTER_AUTH_URL` must match your frontend Better Auth URL. With its existing
+default `jwt()` plugin, issuer and audience are that URL's origin and public
+keys are fetched from `/api/auth/jwks`. The Next.js auth server must be running
+for JWT verification. Do not use the Better Auth session cookie as a Bearer token.
+
+The frontend currently calls `${NEXT_PUBLIC_API_BASE_URL}/properties`; its API
+base URL should therefore be `http://localhost:5000/api/v1`. No frontend files
+were changed.
+
 ## Structure
 
-```text
-src/
-  config/index.js                 Environment configuration
-  db/db.js                       MongoDB connection and collection exports
-  middleware/globalErrorHandler.js
-  utils/sendResponse.js
-  app.js                         Express application and route registration
-  server.js                      Database-first startup
-```
+- `property.route.js`: endpoint registration, authentication, guest rate limiting.
+- `property.controller.js`: validate inputs, call services, send responses.
+- `property.service.js`: database queries, ownership, acquisition rules.
+- `property.validation.js`: strict Zod request schemas.
+- `middleware/auth.js`: verify JWTs and retrieve current user roles from MongoDB.
+- `middleware/globalErrorHandler.js`: centralized AppError and validation responses.
 
-Properties, users, and dashboard modules will be added under `src/modules/` with
-their own route, controller, service, and validation files as needed.
+## API routes
 
-Services can import the connected collection with:
+Base URL: `http://localhost:5000/api/v1/properties`
 
-```js
-import { property } from "../../db/db.js";
-```
+| Method | Path | Access |
+| --- | --- | --- |
+| POST | `/` | Guest or seller |
+| GET | `/` | Admin |
+| GET | `/me` | Seller |
+| GET | `/recent` | Public |
+| GET | `/:id` | Owner or admin |
+| PATCH | `/:id` | Seller owner, pending only |
+| DELETE | `/:id` | Seller owner, pending only |
+| PATCH | `/:id/status` | Admin |
 
-Keep database queries in services, request/response handling in controllers, and
-endpoint definitions in routes.
+Use `Authorization: Bearer <JWT>` on authenticated requests and
+`Content-Type: application/json` for JSON bodies. For a guest submission, omit
+the Authorization header entirely. If a token is supplied, it must be valid.
 
-## Health check
+JWT signature, expiration, issuer, and audience are checked using `jose`.
+The current user must still exist in MongoDB and have the `seller` or `admin`
+role. Role changes take effect immediately, even when an old JWT has another role.
+Guests cannot later claim a submission merely by using the same email address.
 
-`GET /` returns:
+Admin listing includes full property/contact information and a `seller` object
+containing only `_id`, `name`, `email`, and `role` (or null for guests).
+
+`/recent` returns up to six purchased, published properties, ordered by
+`purchasedAt` descending. Only `_id`, `title`, `propertyType`, `city`, `size`,
+`units`, `rentalStatus`, `imageUrl`, `purchasePrice`, and `purchasedAt` are public.
+Contact information, addresses, descriptions, and seller IDs are never included.
+
+## Postman request bodies
+
+### Submit — POST /
 
 ```json
 {
-  "success": true,
-  "message": "Huurbaken server is running."
+  "title": "Rented apartment in Rotterdam",
+  "propertyType": "apartment",
+  "city": "Rotterdam",
+  "postalCode": "3011 AA",
+  "address": "Example Street 10",
+  "size": 85,
+  "units": 1,
+  "rentalStatus": "fully_rented",
+  "monthlyRentalIncome": 1450,
+  "expectedSellingPrice": 295000,
+  "imageUrl": "https://example.com/apartment.jpg",
+  "description": "A rented apartment with a long-term tenant.",
+  "ownerName": "Alex de Vries",
+  "email": "alex@example.com",
+  "phone": "+31612345678",
+  "privacyAcknowledged": true
 }
 ```
 
-Unknown routes return JSON with HTTP 404. Errors use the same response shape and
-do not expose stack traces or database credentials.
+Required: title, propertyType, city, postalCode, size, units, rentalStatus,
+description, ownerName, email, and privacyAcknowledged (must be true).
+Optional fields can be omitted. Size and selling price must be positive; units
+must be a positive integer. Monthly rental income may be zero for vacant units.
+Image URLs must use HTTP or HTTPS.
+
+Property types: `apartment`, `house`, `residential_building`, `portfolio`.
+Rental statuses: `fully_rented`, `partially_rented`, `vacant`.
+
+Identity, acquisition fields, timestamps, and all other unknown fields are
+rejected in submissions and seller updates. The backend supplies defaults.
+
+### Edit — PATCH /:id
+
+```json
+{
+  "description": "Updated property details.",
+  "expectedSellingPrice": 285000
+}
+```
+
+Only the owner may edit or delete a pending property. Ownership and pending
+status are included in the actual MongoDB update/delete filters.
+
+### Review — PATCH /:id/status
+
+```json
+{
+  "status": "under_review"
+}
+```
+
+### Make an offer — PATCH /:id/status
+
+```json
+{
+  "status": "offer_made",
+  "offerPrice": 270000
+}
+```
+
+### Complete a purchase — PATCH /:id/status
+
+```json
+{
+  "status": "purchased",
+  "purchasePrice": 275000,
+  "publishOnHomepage": true
+}
+```
+
+`purchasedAt` is recorded automatically. Admins can optionally supply an ISO
+timestamp, e.g. `"purchasedAt": "2026-12-06T12:00:00.000Z"`, for a purchased property.
+The existing date is kept when updating a purchased property unless replaced.
+Leaving purchased status clears `purchasedAt` and unpublishes the property.
+Publishing a non-purchased property is rejected.
+
+Acquisition statuses: `pending`, `under_review`, `contacted`, `offer_made`,
+`purchased`, `rejected`.
+
+GET and DELETE requests have no body. `/me` always uses the authenticated user;
+seller IDs or emails in query parameters are rejected.
+
+## Responses and spam protection
+
+Responses use `{ "success": true, "message": "...", "data": ... }`.
+Submission returns HTTP 201. Errors use HTTP 400 (invalid input), 401 (missing or
+invalid authentication), 403 (role or ownership), 404 (not found), 409 (property
+no longer pending or changed concurrently), and 429 (submission rate exceeded).
+
+Guests are limited to five POST requests per IP every fifteen minutes. This is
+basic, in-memory protection for a single server process and resets on restart.
+Authenticated sellers are not subject to the guest limiter. When deploying behind
+a reverse proxy, configure Express `trust proxy` for your actual trusted proxy
+topology before relying on per-client IP limits; never blindly trust all proxies.
+
+`GET /` remains the root server health check.
