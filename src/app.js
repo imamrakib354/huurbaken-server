@@ -3,6 +3,7 @@ import cors from "cors";
 import globalErrorHandler from "./middleware/globalErrorHandler.js";
 import sendResponse from "./utils/sendResponse.js";
 import { propertyRoute } from "./modules/properties/property.route.js";
+import { userRoute } from "./modules/users/user.route.js";
 
 const app = express();
 
@@ -16,6 +17,7 @@ app.get("/", (req, res) => {
 });
 
 app.use("/api/v1/properties", propertyRoute);
+app.use("/api/v1/users", userRoute);
 
 app.use((req, res) => {
   return sendResponse(res, {

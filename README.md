@@ -28,8 +28,7 @@ keys are fetched from `/api/auth/jwks`. The Next.js auth server must be running
 for JWT verification. Do not use the Better Auth session cookie as a Bearer token.
 
 The frontend currently calls `${NEXT_PUBLIC_API_BASE_URL}/properties`; its API
-base URL should therefore be `http://localhost:5000/api/v1`. No frontend files
-were changed.
+base URL should therefore be `http://localhost:5000/api/v1`.
 
 ## Structure
 
@@ -103,7 +102,7 @@ Optional fields can be omitted. Size and selling price must be positive; units
 must be a positive integer. Monthly rental income may be zero for vacant units.
 Image URLs must use HTTP or HTTPS.
 
-Property types: `apartment`, `house`, `residential_building`, `portfolio`.
+Property types: `apartment`, `house`, `residential_building`.
 Rental statuses: `fully_rented`, `partially_rented`, `vacant`.
 
 Identity, acquisition fields, timestamps, and all other unknown fields are
@@ -174,3 +173,55 @@ a reverse proxy, configure Express `trust proxy` for your actual trusted proxy
 topology before relying on per-client IP limits; never blindly trust all proxies.
 
 `GET /` remains the root server health check.
+
+## User profile APIs
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| GET | `/api/v1/users` | Admin (existing user listing and property counts) |
+| GET | `/api/v1/users/me` | Seller or admin |
+| PATCH | `/api/v1/users/me` | Seller or admin |
+| DELETE | `/api/v1/users/me/image` | Seller or admin |
+
+Use `Authorization: Bearer <JWT>` for all four endpoints. Profile endpoints
+always identify the user from the verified token, never a request body or query ID.
+They return only `_id`, `name`, `email`, `image`, `role`, `createdAt`, and `updatedAt`.
+
+PATCH uses `Content-Type: application/json`. Provide one or both fields:
+
+```json
+{
+  "name": "Alex de Vries",
+  "image": "https://i.ibb.co/example/profile.jpg"
+}
+```
+
+Names are trimmed, non-empty, and at most 100 characters. Image URLs must use
+HTTPS. Empty bodies and unknown fields (including email, role, and IDs) are
+rejected. To clear an image through PATCH:
+
+```json
+{
+  "image": null
+}
+```
+
+GET and DELETE need no body. DELETE sets `image` to null and updates `updatedAt`;
+it does not delete the user, properties, sessions, or authentication records.
+
+### Better Auth session synchronization
+
+The frontend's existing `updateUser` endpoint requires a Better Auth session
+cookie, not the JWT used by these backend APIs. No custom user-update hooks or
+secondary session storage are currently configured, so the backend updates the
+shared Better Auth `user` document directly.
+
+With approval, `huurbaken-client/lib/auth.ts` now disables session cookie caching.
+Subsequent Better Auth session responses therefore read the updated user from
+MongoDB, including for sessions that previously had a cached profile. Restart the
+frontend server to load that setting. Existing client UI state still needs a
+session refetch after a profile mutation; for example, call the `refetch()` method
+returned by `authClient.useSession()`.
+
+If custom Better Auth update hooks or secondary session storage are introduced
+later, profile mutations should be integrated with those mechanisms too.

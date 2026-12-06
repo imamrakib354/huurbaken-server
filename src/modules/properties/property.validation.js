@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const propertySchema = z.object({
   title: z.string().trim().min(1).max(200),
-  propertyType: z.enum(["apartment", "house", "residential_building", "portfolio"]),
+  propertyType: z.enum(["apartment", "house", "residential_building"]),
   city: z.string().trim().min(1).max(120),
   postalCode: z.string().trim().min(1).max(20),
   address: z.string().trim().max(300).optional(),
